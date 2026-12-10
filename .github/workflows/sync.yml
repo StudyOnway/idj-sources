@@ -1,0 +1,62 @@
+name: Mirror idj sources
+
+on:
+  schedule:
+    # 每天 UTC 20:47 = 北京时间 04:47（错开上游 03:37 的同步时间）
+    - cron: "47 20 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - ".github/workflows/sync.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-sources
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mirror upstream
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/mirror.py
+
+      - name: Commit and push
+        run: |
+          git config user.name "idj-mirror-bot"
+          git config user.email "mirror@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无变更"
+          else
+            N=$(python3 -c "import json;print(len(json.load(open('subscription.json'))['plugins']))")
+            S=$(python3 -c "import json;print(len(json.load(open('curated.json'))))")
+            git commit -q -m "mirror: ${S} 条书源 / ${N} 个插件 ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git push
+            echo "✅ 已推送"
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "## 镜像同步完成"
+            echo ""
+            echo "| 项 | 数量 |"
+            echo "|---|---|"
+            echo "| 书源 | $(python3 -c "import json;print(len(json.load(open('curated.json'))))") 条 |"
+            echo "| 插件 | $(python3 -c "import json;print(len(json.load(open('subscription.json'))['plugins']))") 个 |"
+            echo "| 插件包 | $(find plugins -name '*.idjplugin' | wc -l) 个 |"
+          } >> $GITHUB_STEP_SUMMARY
